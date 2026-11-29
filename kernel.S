@@ -93,6 +93,7 @@
 .equ                DEF_SV_OFF_ATOP                        ,    0x18                              ;atomic op flag offset from sysvars  
 .equ                DEF_SV_OFF_ATOPTID                     ,    0x19                              ;atomic op tid offset from sysvars   
 .equ                DEF_SV_OFF_HLTHOK                      ,    0x1A                              ;health ok flag offset from sysvars  
+.equ                DEF_SV_OFF_LST                         ,    0x1B                              ;sleep offset from sysvars           
 .equ                DEF_TB_OFF_PRIO                        ,    0x00                              ;thread prio offset from thread ctrl 
 .equ                DEF_TB_OFF_STS                         ,    0x01                              ;thread sts offset from thread ctrl  
 .equ                DEF_TB_OFF_HLTH                        ,    0x02                              ;health offset from thread ctrl      
@@ -266,53 +267,65 @@ KER_THREAD_CB:      .skip DEF_KER_MAX_THREADS * DEF_KER_STK_SZ                  
 
 
 ;;===================================================== timer reload ms starting ====================================================;;
-.macro              KER_TIMER_RELOAD_MS                                                           ;total 4.50uS @8MHz     ( 36 clocks) 
-                    TST   R18                                                                     ;check val if 0 or not  (  1 clock ) 
-                    BREQ  KER_TMR_RLD_SKP\@                                                       ;skip if 0              (  2 clocks) 
+.macro              KER_TIMER_RELOAD_MS                                                           ;total 3.50uS @8MHz     ( 28 clocks) 
+                    CPI   R18                              ,    0x01                              ;compare with 1         (  1 clock ) 
+                    BRSH  KER_TIMER_RLD_MAX\@                                                     ;skip if >= 1           (1/2 clocks) 
+                    LDI   R18                              ,    0x01                              ;clamp to 1             (  1 clock ) 
+                KER_TIMER_RLD_MAX\@:                                                                                                   
                     CPI   R18                              ,    0xFB                              ;compare with 251       (  1 clock ) 
-                    BRSH  KER_TMR_RLD_SKP\@                                                       ;skip if 251-255        (  2 clocks) 
+                    BRLO  KER_TIMER_RLD_STRT\@                                                    ;skip if < 251          (1/2 clocks) 
+                    LDI   R18                              ,    0xFA                              ;clamp to 250           (  1 clock ) 
+                KER_TIMER_RLD_STRT\@:                                                             ;start comparing                     
                     CPI   R18                              ,    0x15                              ;compare with 21        (  1 clock ) 
-                    BRCS  KER_TIMER_LOAD_TCNT2\@                                                  ;jmp to label           (  2 clocks) 
+                    BRCS  KER_TIMER_LOAD_TCNT2\@                                                  ;< 21, no correction    (1/2 clocks) 
                     CPI   R18                              ,    0x3F                              ;compare with 63        (  1 clock ) 
-                    BRCC  KER_TIMER_RLD_CMP105\@                                                  ;jmp to label           (  2 clocks) 
+                    BRCC  KER_TIMER_RLD_CMP105\@                                                  ;>= 63, check next      (1/2 clocks) 
                     SUBI  R18                              ,    0xFF                              ;add 1                  (  1 clock ) 
-                    RJMP  KER_TIMER_LOAD_TCNT2\@                                                  ;jmp to label           (  2 clocks) 
+                    RJMP  KER_TIMER_LOAD_TCNT2\@                                                  ;go load TCNT2          (  2 clocks) 
                 KER_TIMER_RLD_CMP105\@:                                                                                                
                     CPI   R18                              ,    0x69                              ;compare with 105       (  1 clock ) 
-                    BRCC  KER_TIMER_RLD_CMP146\@                                                  ;jmp to label           (  2 clocks) 
+                    BRCC  KER_TIMER_RLD_CMP146\@                                                  ;>= 105, check next     (1/2 clocks) 
                     SUBI  R18                              ,    0xFE                              ;add 2                  (  1 clock ) 
-                    RJMP  KER_TIMER_LOAD_TCNT2\@                                                  ;jmp to label           (  2 clocks) 
+                    RJMP  KER_TIMER_LOAD_TCNT2\@                                                  ;go load TCNT2          (  2 clocks) 
                 KER_TIMER_RLD_CMP146\@:                                                                                                
                     CPI   R18                              ,    0x92                              ;compare with 146       (  1 clock ) 
-                    BRCC  KER_TIMER_RLD_CMP188\@                                                  ;jmp to label           (  2 clocks) 
+                    BRCC  KER_TIMER_RLD_CMP188\@                                                  ;>= 146, check next     (1/2 clocks) 
                     SUBI  R18                              ,    0xFD                              ;add 3                  (  1 clock ) 
-                    RJMP  KER_TIMER_LOAD_TCNT2\@                                                  ;jmp to label           (  2 clocks) 
+                    RJMP  KER_TIMER_LOAD_TCNT2\@                                                  ;go load TCNT2          (  2 clocks) 
                 KER_TIMER_RLD_CMP188\@:                                                                                                
                     CPI   R18                              ,    0xBC                              ;compare with 188       (  1 clock ) 
-                    BRCC  KER_TIMER_RLD_CMP230\@                                                  ;jmp to label           (  2 clocks) 
+                    BRCC  KER_TIMER_RLD_CMP230\@                                                  ;>= 188, check next     (1/2 clocks) 
                     SUBI  R18                              ,    0xFC                              ;add 4                  (  1 clock ) 
-                    RJMP  KER_TIMER_LOAD_TCNT2\@                                                  ;jmp to label           (  2 clocks) 
+                    RJMP  KER_TIMER_LOAD_TCNT2\@                                                  ;go load TCNT2          (  2 clocks) 
                 KER_TIMER_RLD_CMP230\@:                                                                                                
                     CPI   R18                              ,    0xE6                              ;compare with 230       (  1 clock ) 
-                    BRCC  KER_TIMER_RLD_ELSE\@                                                    ;jmp to label           (  2 clocks) 
+                    BRCC  KER_TIMER_RLD_ELSE\@                                                    ;>= 230, add 6          (1/2 clocks) 
                     SUBI  R18                              ,    0xFB                              ;add 5                  (  1 clock ) 
-                    RJMP  KER_TIMER_LOAD_TCNT2\@                                                  ;jmp to label           (  2 clocks) 
+                    RJMP  KER_TIMER_LOAD_TCNT2\@                                                  ;go load TCNT2          (  2 clocks) 
                 KER_TIMER_RLD_ELSE\@:                                                                                                  
                     SUBI  R18                              ,    0xFA                              ;add 6                  (  1 clock ) 
-                    RJMP  KER_TIMER_LOAD_TCNT2\@                                                  ;jmp to label           (  2 clocks) 
                 KER_TIMER_LOAD_TCNT2\@:                                                                                                
-                    NEG   R18                                                                     ;256-val                (  1 clock ) 
-                    STS   SRTCNT2                          ,    R18                               ;set val                (  2 clocks) 
-                KER_TIMER_LOAD_BSY\@:                                                                                                  
-                    LDS   R18                              ,    SRASSR                            ;load ASSR              (  2 clocks) 
-                    SBRC  R18                              ,    0x04                              ;check bit4 TCN2UB      (  2 clocks) 
-                    RJMP  KER_TIMER_LOAD_BSY\@                                                    ;jmp to label           (  2 clocks) 
-                    LDI   R18                              ,    0x01                              ;load val               (  1 clock ) 
-                    STS   SRTIFR2                          ,    R18                               ;clear flag             (  2 clocks) 
-                    STS   SRTIMSK2                         ,    R18                               ;enable ovf interrupt   (  2 clocks) 
-                KER_TMR_RLD_SKP\@:                                                                                                     
+                    NEG   R18                                                                     ;TCNT2 val = 256-ticks  (  1 clock ) 
+                    STS   SRTCNT2                          ,    R18                               ;set TCNT2              (  2 clocks) 
 .endm                                                                                                                                  
 ;;======================================================= timer reload ms end =======================================================;;
+
+
+
+
+
+
+;;==================================================== timer reload busy starting ===================================================;;
+.macro              KER_TIMER_RLD_BUSY                                                            ;total 1.13uS @8MHz     (  9 clocks) 
+                KER_TIMER_LOAD_BSY\@:                                                                                                  
+                    LDS   R18                              ,    SRASSR                            ;load ASSR              (  2 clocks) 
+                    SBRC  R18                              ,    0x04                              ;TCN2UB clear? skip     (1/2 clocks) 
+                    RJMP  KER_TIMER_LOAD_BSY\@                                                    ;busy, poll again       (  2 clocks) 
+                    LDI   R18                              ,    0x01                              ;TOV2 / TOIE2 bit mask  (  1 clock ) 
+                    STS   SRTIFR2                          ,    R18                               ;clear TOV2 flag        (  2 clocks) 
+                    STS   SRTIMSK2                         ,    R18                               ;enable ovf interrupt   (  2 clocks) 
+.endm                                                                                                                                  
+;;====================================================== timer reload busy end ======================================================;;
 
 
 
@@ -467,42 +480,9 @@ KER_THREAD_CB:      .skip DEF_KER_MAX_THREADS * DEF_KER_STK_SZ                  
 
 
 
-.macro              KER_LOAD_TASK_ID_AND_SP                                    ;total 1.75uS @8MHz     ( 14 clocks)                    
-                    LDI   R30                , lo8(KerTSP)                     ;fetch base pos low     (  1 clock )                    
-                    LDI   R31                , hi8(KerTSP)                     ;fetch base pos high    (  1 clock )                    
-                    LDS   R18                , KerTID                          ;fetch task_id          (  2 clocks)                    
-                    LSL   R18                                                  ;left shift to multiply (  1 clock )                    
-                    ADD   R30                , R18                             ;add offset to array    (  1 clock )                    
-                    LDI   R18                , 0x00                            ;clear for carry prop   (  1 clock )                    
-                    ADC   R31                , R18                             ;add carry if any       (  1 clock )                    
-                    LDD   R18                , Z+0                             ;load SPL at ZP         (  2 clocks)                    
-                    LDD   R19                , Z+1                             ;load SPH at ZP         (  2 clocks)                    
-                    OUT   IOSPL              , R18                             ;load SPL0              (  1 clock )                    
-                    OUT   IOSPH              , R19                             ;load SPH0              (  1 clock )                    
-.endm                                                                                                                                  
-
-
-
-
-
 
 .macro              KER_FIND_LST                                               ;total 0.25uS @8MHz     (  2 clocks)                    
-                    LDS   R18                , KerNTSK                         ;load ntask             (  2 clocks)                    
-                    LDI   R19                , 0x00                            ;loop counter           (  1 clock )                    
-                    LDI   R20                , 0x00                            ;initial LST TID        (  1 clock )                    
-                    LDI   R21                , 0xFF                            ;initial LST            (  1 clock )                    
-                    LDI   R30                , lo8(KerSleep)                   ;fetch base pos low     (  1 clock )                    
-                    LDI   R31                , hi8(KerSleep)                   ;fetch base pos high    (  1 clock )                    
-                KER_LST_LOOP\@:                                                                                                        
-                    LDD   R22                , Z+                              ;load sleep val         (  2 clocks)                    
-                    CP    R22                , R21                             ;compare                (  1 clock )                    
-                    BRSH  KER_LST_LP_CMPRE\@                                   ;jmp to label           (  2 clocks)                    
-                    MOV   R20                , R19                             ;new LST TID            (  1 clock )                    
-                    MOV   R21                , R22                             ;new LST                (  1 clock )                    
-                KER_LST_LP_CMPRE\@:                                                                                                    
-                    INC   R19                                                  ;increment              (  1 clock )                    
-                    CP    R19                , R18                             ;compare                (  1 clock )                    
-                    BRLO  KER_LST_LOOP\@                                       ;jmp to label           (  2 clocks)                    
+
 .endm                                                                                                                                  
 
 
@@ -510,16 +490,47 @@ KER_THREAD_CB:      .skip DEF_KER_MAX_THREADS * DEF_KER_STK_SZ                  
 
 
 
-.macro              KER_RUN_SCHEDULER                                          ;total 0.25uS @8MHz     (  2 clocks)                    
-                    LDS   R18                , KerTID                          ;load val               (  2 clocks)                    
-                    LDS   R19                , KerNTSK                         ;load ntask             (  2 clocks)                    
-                    LDI   R20                , 0x01                            ;set val                (  1 clock )                    
-                    ADD   R18                , R20                             ;increment val          (  1 clock )                    
-                    CP    R18                , R19                             ;compare val            (  1 clock )                    
-                    BRLO  KER_SCH_ASSN\@                                                                                               
-                    LDI   R18                , 0x00                            ;roll back              (  1 clock )                    
-                KER_SCH_ASSN\@:                                                                                                        
-                    STS   KerTID             , R18                             ;save val               (  2 clocks)                    
+.macro              KER_RUN_SCHEDULER                                                             ;total 15.00uS @8MHz    (120 clocks) 
+                    MOVW  R24                              ,    R30                               ;save Z (outgoing TCB)  (  1 clock ) 
+                    CLR   R21                                                                     ;lowest prio tid = idle (  1 clock ) 
+                    LDI   R23                              ,    0xFF                              ;LST = none             (  1 clock ) 
+                    LDD   R26                              ,    Y + DEF_SV_OFF_TCNT               ;fetch thread count     (  2 clocks) 
+                    CPI   R26                              ,    0x02                              ;only idle thread?      (  1 clock ) 
+                    BRLO  KER_SCH_DONE\@                                                          ;skip loop, idle runs   (1/2 clocks) 
+                    LDI   R30                              ,    lo8(KER_THREAD_CB+DEF_KER_STK_SZ) ;Z = thread 1 TCB low   (  1 clock ) 
+                    LDI   R31                              ,    hi8(KER_THREAD_CB+DEF_KER_STK_SZ) ;Z = thread 1 TCB high  (  1 clock ) 
+                    LDI   R20                              ,    0xFF                              ;lowest prio tmp = idle (  1 clock ) 
+                    LDI   R22                              ,    0x01                              ;counter = thread 1     (  1 clock ) 
+                KER_SCH_LOOP\@:                                                                                                        
+                    LDD   R19                              ,    Z + DEF_TB_OFF_SLP                ;fetch sleep time       (  2 clocks) 
+                    TST   R19                                                                     ;sleep zero?            (  1 clock ) 
+                    BREQ  KER_SCH_READY\@                                                         ;ready, check prio      (1/2 clocks) 
+                    CP    R27                              ,    R19                               ;elapsed vs sleep       (  1 clock ) 
+                    BRSH  KER_SCH_WAKE\@                                                          ;elapsed >= sleep, wake (1/2 clocks) 
+                    SUB   R19                              ,    R27                               ;sleep -= elapsed       (  1 clock ) 
+                    STD   Z + DEF_TB_OFF_SLP               ,    R19                               ;store sleep time       (  2 clocks) 
+                    CP    R19                              ,    R23                               ;compare with LST       (  1 clock ) 
+                    BRSH  KER_SCH_NEXT\@                                                          ;not lower, skip        (1/2 clocks) 
+                    MOV   R23                              ,    R19                               ;update LST             (  1 clock ) 
+                    RJMP  KER_SCH_NEXT\@                                                          ;go next thread         (  2 clocks) 
+                KER_SCH_WAKE\@:                                                                                                        
+                    STD   Z + DEF_TB_OFF_SLP               ,    R1                                ;sleep = 0, ready       (  2 clocks) 
+                KER_SCH_READY\@:                                                                                                       
+                    LDD   R18                              ,    Z + DEF_TB_OFF_PRIO               ;fetch thread prio      (  2 clocks) 
+                    CP    R18                              ,    R20                               ;compare w/ lowest prio (  1 clock ) 
+                    BRSH  KER_SCH_NEXT\@                                                          ;not lower, skip        (1/2 clocks) 
+                    MOV   R20                              ,    R18                               ;update lowest prio tmp (  1 clock ) 
+                    MOV   R21                              ,    R22                               ;update lowest prio tid (  1 clock ) 
+                KER_SCH_NEXT\@:                                                                                                        
+                    SUBI  R30                              ,    lo8(-DEF_KER_STK_SZ)              ;Z += block size low    (  1 clock ) 
+                    SBCI  R31                              ,    hi8(-DEF_KER_STK_SZ)              ;Z += block size high   (  1 clock ) 
+                    INC   R22                                                                     ;next thread id         (  1 clock ) 
+                    CP    R22                              ,    R26                               ;compare with count     (  1 clock ) 
+                    BRLO  KER_SCH_LOOP\@                                                          ;loop until last thread (1/2 clocks) 
+                KER_SCH_DONE\@:                                                                                                        
+                    STD   Y + DEF_SV_OFF_CTID              ,    R21                               ;store selected tid     (  2 clocks) 
+                    STD   Y + DEF_SV_OFF_LST               ,    R23                               ;store LST              (  2 clocks) 
+                    MOVW  R30                              ,    R24                               ;restore Z              (  1 clock ) 
 .endm                                                                                                                                  
 
 
